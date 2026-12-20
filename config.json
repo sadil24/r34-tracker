@@ -1,0 +1,22 @@
+{
+  "user_agent": "R34Tracker/1.0 (personal buyer research)",
+  "delay_seconds": 3,
+  "min_price_usd": 20000,
+  "fx_to_usd": {"USD": 1.0, "JPY": 0.0065, "EUR": 1.08, "GBP": 1.27, "AUD": 0.65},
+  "reference_usd": {
+    "GT-R": [115000, 170000],
+    "V-Spec": [120000, 185000],
+    "V-Spec II": [150000, 240000],
+    "M-Spec": [190000, 285000],
+    "V-Spec II Nür": [330000, 480000],
+    "M-Spec Nür": [400000, 620000],
+    "N1": [350000, 700000],
+    "Z-tune": [1500000, 2200000]
+  },
+  "sources": [
+    {"name": "Garage Defend", "url": "https://garage-defend.com/cars/inventory/nissan", "enabled": true},
+    {"name": "Classic.com R34", "url": "https://www.classic.com/m/nissan/skyline/r34/gt-r/", "enabled": true},
+    {"name": "Top Rank Importers", "url": "PASTE-INVENTORY-URL-HERE", "enabled": false},
+    {"name": "Craft Motorsports", "url": "PASTE-INVENTORY-URL-HERE", "enabled": false}
+  ]
+}
