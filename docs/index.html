@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>R34 GT-R daily tracker</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#edf0f3;--card:#fff;--ink:#15202b;--mute:#5d6b79;--line:#d4dae0;--blue:#1e5aa8;--purple:#5a3d8a;--good:#1b7a46;--warn:#a65a00;--bad:#a8281e}
+@media (prefers-color-scheme:dark){:root{--bg:#10161d;--card:#18212b;--ink:#e8edf2;--mute:#93a1af;--line:#2b3744;--blue:#6aa3ee;--purple:#b394e6;--good:#5fcf8f;--warn:#f0a94a;--bad:#f1766b}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 "IBM Plex Sans",system-ui,sans-serif;padding:max(16px,env(safe-area-inset-top)) 16px 40px}
+main{max-width:980px;margin:0 auto}
+h1{font-size:1.5rem;margin:8px 0 2px}
+h2{font-size:1.1rem;margin:28px 0 10px}
+.sub{color:var(--mute);margin:0 0 16px}
+.stats{display:flex;gap:10px;flex-wrap:wrap}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px 14px;min-width:120px}
+.stat b{display:block;font-size:1.35rem}
+.stat span{color:var(--mute);font-size:.85rem}
+.chart{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px;height:300px}
+.filters{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+.filters button{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:999px;padding:6px 12px;font:inherit;font-size:.9rem;cursor:pointer}
+.filters button[aria-pressed=true]{background:var(--blue);border-color:var(--blue);color:#fff}
+.row{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px 14px;margin-bottom:8px;display:grid;grid-template-columns:1fr auto;gap:2px 12px}
+.row a{color:var(--ink);font-weight:600;text-decoration:none}
+.row a:hover,.row a:focus-visible{text-decoration:underline;color:var(--blue)}
+.meta{color:var(--mute);font-size:.85rem}
+.price{text-align:right;font-weight:600}
+.v{font-size:.8rem;text-align:right}
+.new{color:var(--purple);font-weight:600}
+.in{color:var(--good)}.edge{color:var(--warn)}.out{color:var(--bad)}
+.empty{color:var(--mute);padding:12px 0}
+table{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:8px;font-size:.92rem}
+th,td{padding:8px 10px;text-align:left;border-bottom:1px solid var(--line)}
+td.n,th.n{text-align:right}
+.scroll{overflow-x:auto}
+</style>
+</head>
+<body>
+<main>
+<h1>R34 GT-R daily tracker</h1>
+<p class="sub" id="sub"></p>
+<div class="stats" id="stats"></div>
+
+<h2>New today</h2>
+<div id="new"></div>
+
+<h2>Median asking price over time</h2>
+<div class="chart"><canvas id="chart"></canvas></div>
+
+<h2>Average prices by variant (active listings)</h2>
+<div class="scroll"><table id="avg"></table></div>
+
+<h2>All active listings</h2>
+<div class="filters" id="filters"></div>
+<div id="all"></div>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script>
+const D = {"today": "2026-12-20", "listings": [{"id": "b427ca22deb0", "first_seen": "2026-12-20", "source": "Garage Defend", "title": "Nissan Skyline GT-R R34 V-Spec for sale (#4007) View details", "url": "https://garage-defend.com/cars/inventory/nissan/1115-nissan-skyline-gt-r-r34-v-spec-for-sale-4007", "variant": "V-Spec", "color": "", "price_usd": null, "last_seen": "2026-12-20", "status": "active", "is_new": true, "verdict": "no price"}, {"id": "b8c47f9c8007", "first_seen": "2026-12-20", "source": "Garage Defend", "title": "Nissan Skyline GT-R R34 for sale (#4006) View details", "url": "https://garage-defend.com/cars/inventory/nissan/1114-nissan-skyline-gt-r-r34-for-sale-4006", "variant": "GT-R", "color": "", "price_usd": null, "last_seen": "2026-12-20", "status": "active", "is_new": true, "verdict": "no price"}, {"id": "fc41d357f8fa", "first_seen": "2026-12-20", "source": "Garage Defend", "title": "Nissan Skyline GT-R R34 V-Spec II for sale (#4003) View details", "url": "https://garage-defend.com/cars/inventory/nissan/1111-nissan-skyline-gt-r-r34-v-spec-ii-for-sale-4003", "variant": "V-Spec II", "color": "", "price_usd": null, "last_seen": "2026-12-20", "status": "active", "is_new": true, "verdict": "no price"}, {"id": "f5d96c08fc21", "first_seen": "2026-12-20", "source": "Garage Defend", "title": "Nissan Skyline GT-R R34 for sale  (#3903) View details", "url": "https://garage-defend.com/cars/inventory/nissan/1101-nissan-skyline-gt-r-r34-for-sale-3903", "variant": "GT-R", "color": "", "price_usd": null, "last_seen": "2026-12-20", "status": "active", "is_new": true, "verdict": "no price"}, {"id": "0dacac517b4d", "first_seen": "2026-12-20", "source": "Garage Defend", "title": "Nissan Skyline GT-R R34 for sale (#3984) View details", "url": "https://garage-defend.com/cars/inventory/nissan/1084-nissan-skyline-gt-r-r34-for-sale-3984", "variant": "GT-R", "color": "", "price_usd": null, "last_seen": "2026-12-20", "status": "active", "is_new": true, "verdict": "no price"}], "stats": []};
+const $ = id => document.getElementById(id);
+const usd = n => n ? "$" + Number(n).toLocaleString("en-US") : "no price";
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const cls = v => v === "in range" ? "in" : v.includes("end") ? "edge" : v ? "out" : "";
+
+const L = D.listings, fresh = L.filter(l => l.is_new);
+const priced = L.filter(l => l.price_usd);
+$("sub").textContent = "Updated " + D.today;
+$("stats").innerHTML = [
+  [L.length, "active listings"], [fresh.length, "new today"],
+  [priced.length ? usd(Math.round(priced.reduce((a, l) => a + +l.price_usd, 0) / priced.length)) : "—", "average asking"]
+].map(([b, s]) => `<div class="stat"><b>${esc(b)}</b><span>${s}</span></div>`).join("");
+
+function row(l) {
+  return `<div class="row"><a href="${esc(l.url)}" rel="noopener" target="_blank">${esc(l.title)}</a>
+  <div class="price">${usd(l.price_usd)}</div>
+  <div class="meta">${esc(l.source)} · ${esc(l.variant)}${l.color ? " · " + esc(l.color) : ""} · first seen ${esc(l.first_seen)}</div>
+  <div class="v ${cls(l.verdict)}">${esc(l.verdict)}</div></div>`;
+}
+$("new").innerHTML = fresh.length ? fresh.map(row).join("") : '<p class="empty">No new listings today.</p>';
+
+// average table from the latest day of stats
+const latest = D.stats.filter(s => s.date === D.today);
+$("avg").innerHTML = latest.length
+  ? "<tr><th>Variant</th><th class='n'>Listings</th><th class='n'>Median</th><th class='n'>Mean</th></tr>" +
+    latest.map(s => `<tr><td>${esc(s.variant)}</td><td class="n">${esc(s.count)}</td><td class="n">${usd(s.median)}</td><td class="n">${usd(s.mean)}</td></tr>`).join("")
+  : "<tr><td>No priced listings yet.</td></tr>";
+
+// trend chart: one line per variant, by date
+const dates = [...new Set(D.stats.map(s => s.date))].sort();
+const names = [...new Set(D.stats.map(s => s.variant))];
+const palette = ["#1e5aa8", "#5a3d8a", "#1b7a46", "#a65a00", "#a8281e", "#2a8f9c", "#7a7a7a", "#c2467a", "#555fcb"];
+if (window.Chart && dates.length) new Chart($("chart"), {
+  type: "line",
+  data: {labels: dates, datasets: names.map((n, i) => ({
+    label: n, borderColor: palette[i % palette.length], backgroundColor: palette[i % palette.length],
+    borderWidth: n === "ALL" ? 3 : 1.5, pointRadius: dates.length < 20 ? 3 : 0, spanGaps: true,
+    data: dates.map(d => { const s = D.stats.find(x => x.date === d && x.variant === n); return s ? +s.median : null; })}))},
+  options: {maintainAspectRatio: false, scales: {y: {ticks: {callback: v => "$" + v / 1000 + "k"}}}}
+});
+
+// filterable list
+const variants = ["All", ...new Set(L.map(l => l.variant))];
+let cur = "All";
+function draw() {
+  $("filters").innerHTML = variants.map(v => `<button aria-pressed="${v === cur}" data-v="${esc(v)}">${esc(v)}</button>`).join("");
+  const rows = L.filter(l => cur === "All" || l.variant === cur).sort((a, b) => (+b.price_usd || 0) - (+a.price_usd || 0));
+  $("all").innerHTML = rows.length ? rows.map(row).join("") : '<p class="empty">Nothing here yet.</p>';
+}
+$("filters").addEventListener("click", e => { if (e.target.dataset.v) { cur = e.target.dataset.v; draw(); } });
+draw();
+</script>
+</body>
+</html>
