@@ -2,7 +2,7 @@
 """Daily R34 GT-R listing tracker: scrape -> dedupe -> log -> stats -> dashboard."""
 import csv, json, re, hashlib, statistics, time, unicodedata, datetime as dt
 from pathlib import Path
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urljoin, urlparse, parse_qs, unquote
 from urllib import robotparser
 import requests
 from bs4 import BeautifulSoup
@@ -17,20 +17,24 @@ B, A = r"(?<![a-z0-9])", r"(?![a-z0-9])"   # word edges that also work next to J
 PRICE_RE = re.compile(r"(¥|JPY|US\$|USD|A\$|AU\$|\$|€|£)\s?([\d,]{4,})|([\d,]{4,})\s?(円|JPY|USD)", re.I)
 CUR = {"¥": "JPY", "JPY": "JPY", "円": "JPY", "$": "USD", "US$": "USD", "USD": "USD",
        "€": "EUR", "£": "GBP", "A$": "AUD", "AU$": "AUD"}
+SEP = r"[\s\-_.⋅·•]?"
+MSPEC, VSPEC = r"m" + SEP + r"spec", r"v" + SEP + r"spec"
+NUR = r"n(?:ue|u|ü)r"
+NUR_M = MSPEC + r".{0,12}" + NUR + r"|" + NUR + r".{0,12}" + MSPEC + r"|mスペック.{0,12}ニュル|ニュル.{0,12}mスペック"
 VARIANTS = [  # first match wins; English and Japanese
     ("Z-tune", r"z-?tune|zチューン"),
     ("N1", B + r"n1" + A),
-    ("M-Spec Nür", r"m-?spec.{0,12}n[uü]r|n[uü]r.{0,12}m-?spec|mスペック.{0,12}ニュル|ニュル.{0,12}mスペック"),
-    ("V-Spec II Nür", r"n[uü]r|ニュル"),
-    ("M-Spec", r"m-?spec|mスペック"),
-    ("V-Spec II", r"(v-?spec|vスペック)\s?(ii|2)(?!\d)"),
-    ("V-Spec", r"v-?spec|vスペック"),
+    ("M-Spec Nür", NUR_M),
+    ("V-Spec II Nür", B + r"n(?:ue|u|ü)r|ニュル"),
+    ("M-Spec", MSPEC + "|mスペック"),
+    ("V-Spec II", r"(" + VSPEC + r"|vスペック)[\s\-_]?(ii|2)(?!\d)"),
+    ("V-Spec", VSPEC + "|vスペック"),
 ]
 COLORS = [
     ("Midnight Purple III", r"(midnight purple|ミッドナイトパープル)\s?(iii|3)(?!\d)|" + B + r"lx0" + A),
     ("Midnight Purple II", r"(midnight purple|ミッドナイトパープル)\s?(ii|2)(?!\d)|" + B + r"lv4" + A),
     ("Midnight Purple", r"midnight purple|ミッドナイトパープル"),
-    ("Millennium Jade", r"mill?enn?ium jade|ミレニアムジェイド|" + B + r"jw0" + A),
+    ("Millennium Jade", r"mill?enn?ium jade|ミレニアムジェイド|" + B + r"(jw0|mj)" + A),
     ("Lightning Yellow", r"lightning yellow|ライトニングイエロー|" + B + r"ev1" + A),
     ("Active Red", r"active red|アクティブレッド|" + B + r"ar2" + A),
     ("Silica Breath", r"silica (breath|brass)|シリカブレス|" + B + r"ey0" + A),
@@ -112,39 +116,74 @@ def get(url):
     return r.text
 
 
-def title_links(node):
-    """Distinct hrefs of links that look like listing titles (ignores 'Dealer', 'Details', icons)."""
-    return {x["href"] for x in node.find_all("a", href=True)
-            if len(x.get_text(strip=True)) >= 12 or is_gtr(norm(x.get_text(" ", strip=True)))}
+def canon(u):
+    return u.split("#")[0]
 
 
-def cards(soup, selector):
+def shape(u):
+    p = urlparse(u)
+    segs = [x for x in p.path.split("/") if x]
+    return (p.netloc, tuple(segs[:-1]), tuple(sorted(parse_qs(p.query))))
+
+
+def cards(soup, selector, page_url):
+    """Yield (card element, main link, url). A card grows from a link until it would
+    contain a link to a *different* listing (same URL pattern, different address)."""
     if selector:
         for el in soup.select(selector):
-            yield el, el.find("a", href=True)
+            a = el.find("a", href=True)
+            if a:
+                yield el, a, canon(urljoin(page_url, a["href"]))
         return
-    seen = set()  # generic: grow from each link until the container would hold a second listing
+    info = {}
     for a in soup.find_all("a", href=True):
+        h = a["href"].strip()
+        if h and not h.startswith(("#", "javascript:", "mailto:", "tel:")):
+            u = canon(urljoin(page_url, h)); info[id(a)] = (u, shape(u))
+
+    def has_peer(node, u, sh):
+        return any(id(x) in info and info[id(x)][0] != u and info[id(x)][1] == sh
+                   for x in node.find_all("a", href=True))
+
+    patterns = {}
+    for u, sh in info.values():
+        patterns.setdefault(sh, set()).add(u)
+    seen = set()
+    for a in soup.find_all("a", href=True):
+        if id(a) not in info:
+            continue
+        u, sh = info[id(a)]
+        # a one-off link (e.g. "Dealer", "Contact") is not a listing unless it clearly names an R34
+        if len(patterns[sh]) < 2 and not is_gtr(norm(a.get_text(" ", strip=True)) + " " + norm(unquote(u))):
+            continue
         node = a
-        while node.parent and len(node.parent.get_text(" ", strip=True)) < 700 \
-                and len(title_links(node.parent)) <= 1:
+        while node.parent and len(node.parent.get_text(" ", strip=True)) < 1200 \
+                and not has_peer(node.parent, u, sh):
             node = node.parent
-        if id(node) not in seen:
-            seen.add(id(node))
-            links = node.find_all("a", href=True) or [a]
-            yield node, max(links, key=lambda x: len(x.get_text(strip=True)))
+        if id(node) in seen:
+            continue
+        seen.add(id(node))
+        same = [x for x in node.find_all("a", href=True) if id(x) in info and info[id(x)][1] == sh] or [a]
+        best = max(same, key=lambda x: len(x.get_text(strip=True)))
+        yield node, best, info[id(best)][0]
 
 
 def parse_page(html, page_url, src):
     out = []
-    for card, a in cards(BeautifulSoup(html, "html.parser"), src.get("item")):
+    for card, a, u in cards(BeautifulSoup(html, "html.parser"), src.get("item"), page_url):
         text = norm(card.get_text(" ", strip=True))
-        if not a or not is_gtr(text) or re.search(r"\bsold\b|売約済|sold out", text, re.I):
+        link_text = norm(a.get_text(" ", strip=True))
+        slug = norm(unquote(urlparse(u).path.rsplit("/", 1)[-1]))
+        ident = f"{link_text} {slug}"
+        other_model = re.search(r"bcnr33|bnr32|" + B + r"r3[235]" + A, ident, re.I) and \
+            not re.search(r"bnr34|" + B + r"r34" + A, ident, re.I)
+        blob = f"{text} {slug}"
+        if other_model or not is_gtr(blob) or re.search(r"\bsold\b|売約済", text, re.I):
             continue
-        out.append({"source": src["name"], "url": urljoin(page_url, a["href"]),
-                    "title": (norm(a.get_text(" ", strip=True)) or text)[:140],
-                    "variant": tag(text, VARIANTS, "GT-R"), "color": tag(text, COLORS, ""),
-                    "chassis": find_chassis(text), "price_usd": parse_price(text)})
+        out.append({"source": src["name"], "url": u,
+                    "title": (link_text if len(link_text) >= 20 else text)[:140],
+                    "variant": tag(blob, VARIANTS, "GT-R"), "color": tag(blob, COLORS, ""),
+                    "chassis": find_chassis(blob), "price_usd": parse_price(text)})
     return out
 
 
