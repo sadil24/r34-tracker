@@ -15,9 +15,9 @@
     "Z-tune": [1500000, 2200000]
   },
   "sources": [
-    {"name": "Garage Defend", "url": "https://garage-defend.com/cars/inventory/nissan", "pages": 5, "enabled": true},
+    {"name": "Garage Defend", "url": "https://garage-defend.com/cars/inventory/nissan", "pages": 2, "enabled": true},
     {"name": "Classic.com R34", "url": "https://www.classic.com/m/nissan/skyline/r34/gt-r/", "enabled": true},
-    {"name": "Top Rank Importers", "url": "PASTE-INVENTORY-URL-HERE", "enabled": false},
-    {"name": "Craft Motorsports", "url": "PASTE-INVENTORY-URL-HERE", "enabled": false}
+    {"name": "Top Rank Importers", "url": "https://toprankglobal.jp/", "enabled": false},
+    {"name": "Craft Motorsports", "url": "https://www.craftsportsjdm.com/", "enabled": false}
   ]
 }
