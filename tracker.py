@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Daily R34 GT-R listing tracker: scrape -> log -> stats -> dashboard."""
-import csv, json, re, hashlib, statistics, time, datetime as dt
+"""Daily R34 GT-R listing tracker: scrape -> dedupe -> log -> stats -> dashboard."""
+import csv, json, re, hashlib, statistics, time, unicodedata, datetime as dt
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
 from urllib import robotparser
@@ -12,39 +12,47 @@ CFG = json.loads((ROOT / "config.json").read_text())
 DATA, DOCS = ROOT / "data", ROOT / "docs"
 UA = CFG["user_agent"]
 TODAY = dt.date.today().isoformat()
+B, A = r"(?<![a-z0-9])", r"(?![a-z0-9])"   # word edges that also work next to Japanese text
 
 PRICE_RE = re.compile(r"(¥|JPY|US\$|USD|A\$|AU\$|\$|€|£)\s?([\d,]{4,})|([\d,]{4,})\s?(円|JPY|USD)", re.I)
 CUR = {"¥": "JPY", "JPY": "JPY", "円": "JPY", "$": "USD", "US$": "USD", "USD": "USD",
        "€": "EUR", "£": "GBP", "A$": "AUD", "AU$": "AUD"}
-VARIANTS = [  # first match wins
-    ("Z-tune", r"z-?tune"),
-    ("N1", r"\bn1\b"),
-    ("M-Spec Nür", r"m-?spec.{0,12}n[uü]r|n[uü]r.{0,12}m-?spec"),
-    ("V-Spec II Nür", r"n[uü]r"),
-    ("M-Spec", r"m-?spec"),
-    ("V-Spec II", r"v-?spec\s?(ii|2)\b"),
-    ("V-Spec", r"v-?spec"),
+VARIANTS = [  # first match wins; English and Japanese
+    ("Z-tune", r"z-?tune|zチューン"),
+    ("N1", B + r"n1" + A),
+    ("M-Spec Nür", r"m-?spec.{0,12}n[uü]r|n[uü]r.{0,12}m-?spec|mスペック.{0,12}ニュル|ニュル.{0,12}mスペック"),
+    ("V-Spec II Nür", r"n[uü]r|ニュル"),
+    ("M-Spec", r"m-?spec|mスペック"),
+    ("V-Spec II", r"(v-?spec|vスペック)\s?(ii|2)(?!\d)"),
+    ("V-Spec", r"v-?spec|vスペック"),
 ]
 COLORS = [
-    ("Midnight Purple III", r"midnight purple\s?(iii|3)|\blx0\b"),
-    ("Midnight Purple II", r"midnight purple\s?(ii|2)|\blv4\b"),
-    ("Midnight Purple", r"midnight purple"),
-    ("Millennium Jade", r"mill?enn?ium jade|\bjw0\b"),
-    ("Lightning Yellow", r"lightning yellow|\bev1\b"),
-    ("Active Red", r"active red|\bar2\b"),
-    ("Silica Breath", r"silica (breath|brass)|\bey0\b"),
-    ("Bayside Blue", r"bay\s?side blue|\btv2\b"),
+    ("Midnight Purple III", r"(midnight purple|ミッドナイトパープル)\s?(iii|3)(?!\d)|" + B + r"lx0" + A),
+    ("Midnight Purple II", r"(midnight purple|ミッドナイトパープル)\s?(ii|2)(?!\d)|" + B + r"lv4" + A),
+    ("Midnight Purple", r"midnight purple|ミッドナイトパープル"),
+    ("Millennium Jade", r"mill?enn?ium jade|ミレニアムジェイド|" + B + r"jw0" + A),
+    ("Lightning Yellow", r"lightning yellow|ライトニングイエロー|" + B + r"ev1" + A),
+    ("Active Red", r"active red|アクティブレッド|" + B + r"ar2" + A),
+    ("Silica Breath", r"silica (breath|brass)|シリカブレス|" + B + r"ey0" + A),
+    ("Bayside Blue", r"bay\s?side blue|ベイサイドブルー|" + B + r"tv2" + A),
 ]
-FIELDS = ["id", "source", "title", "url", "variant", "color", "price_usd",
-          "first_seen", "last_seen", "status"]
+FIELDS = ["id", "source", "sources", "title", "url", "urls", "chassis", "variant", "color",
+          "price_usd", "first_seen", "last_seen", "status"]
+
+
+def norm(s):
+    return unicodedata.normalize("NFKC", s or "")
 
 
 def parse_price(text):
-    m = re.search(r"([\d,.]+)\s?万円", text)  # e.g. 3,800万円 = 38,000,000 yen
+    m = re.search(r"([\d,.]+)\s?万円", text)  # 3,800万円 = 38,000,000 yen
     if m:
-        usd = round(float(m.group(1).replace(",", "")) * 10000 * CFG["fx_to_usd"]["JPY"])
-        if usd >= CFG["min_price_usd"]:
-            return usd
+        try:
+            usd = round(float(m.group(1).replace(",", "")) * 10000 * CFG["fx_to_usd"]["JPY"])
+            if usd >= CFG["min_price_usd"]:
+                return usd
+        except ValueError:
+            pass
     for m in PRICE_RE.finditer(text):
         cur = CUR.get((m.group(1) or m.group(4)).upper(), "USD")
         usd = round(int((m.group(2) or m.group(3)).replace(",", "")) * CFG["fx_to_usd"][cur])
@@ -55,9 +63,11 @@ def parse_price(text):
 
 def is_gtr(t):
     t = t.lower()
-    if re.search(r"gt-?t\b|replica|diecast|model car|1/\d+|body kit", t):
+    if re.search(r"gt-?t(?![a-z])|replica|diecast|model car|1/\d+|body kit|ミニカー|プラモ", t):
         return False
-    return bool(re.search(r"bnr34", t) or (re.search(r"\br34\b", t) and re.search(r"gt-?r", t)))
+    return bool(re.search(r"bnr34", t)
+                or (re.search(B + r"r34" + A, t) and re.search(r"gt-?r", t))
+                or (re.search(r"スカイライン", t) and re.search(r"gt-?r", t) and re.search(r"(?<!\d)34(?!\d)", t)))
 
 
 def tag(text, table, default):
@@ -65,6 +75,13 @@ def tag(text, table, default):
         if re.search(rx, text, re.I):
             return name
     return default
+
+
+def find_chassis(text, unique=False):
+    found = set(re.findall(r"bnr34[\s\-_#:]*(\d{6})", text, re.I))
+    if unique:
+        return found.pop() if len(found) == 1 else ""
+    return min(found) if found else ""
 
 
 _robots = {}
@@ -86,12 +103,19 @@ def get(url):
         print(f"  robots.txt disallows {url}; skipped"); return None
     time.sleep(CFG["delay_seconds"])
     try:
-        r = requests.get(url, headers={"User-Agent": UA, "Accept-Language": "en"}, timeout=30)
+        r = requests.get(url, headers={"User-Agent": UA, "Accept-Language": "en,ja;q=0.8"}, timeout=30)
     except Exception as e:
         print(f"  error {e}"); return None
     if r.status_code != 200:
         print(f"  HTTP {r.status_code} for {url}"); return None
+    r.encoding = r.apparent_encoding if r.encoding in (None, "ISO-8859-1") else r.encoding
     return r.text
+
+
+def title_links(node):
+    """Distinct hrefs of links that look like listing titles (ignores 'Dealer', 'Details', icons)."""
+    return {x["href"] for x in node.find_all("a", href=True)
+            if len(x.get_text(strip=True)) >= 12 or is_gtr(norm(x.get_text(" ", strip=True)))}
 
 
 def cards(soup, selector):
@@ -103,26 +127,51 @@ def cards(soup, selector):
     for a in soup.find_all("a", href=True):
         node = a
         while node.parent and len(node.parent.get_text(" ", strip=True)) < 700 \
-                and len({x["href"] for x in node.parent.find_all("a", href=True)}) <= 1:
+                and len(title_links(node.parent)) <= 1:
             node = node.parent
         if id(node) not in seen:
-            seen.add(id(node)); yield node, a
+            seen.add(id(node))
+            links = node.find_all("a", href=True) or [a]
+            yield node, max(links, key=lambda x: len(x.get_text(strip=True)))
+
+
+def parse_page(html, page_url, src):
+    out = []
+    for card, a in cards(BeautifulSoup(html, "html.parser"), src.get("item")):
+        text = norm(card.get_text(" ", strip=True))
+        if not a or not is_gtr(text) or re.search(r"\bsold\b|売約済|sold out", text, re.I):
+            continue
+        out.append({"source": src["name"], "url": urljoin(page_url, a["href"]),
+                    "title": (norm(a.get_text(" ", strip=True)) or text)[:140],
+                    "variant": tag(text, VARIANTS, "GT-R"), "color": tag(text, COLORS, ""),
+                    "chassis": find_chassis(text), "price_usd": parse_price(text)})
+    return out
+
+
+def page_urls(src):
+    base = src["url"]
+    for i in range(1, int(src.get("pages", 1)) + 1):
+        if "{n}" in base:
+            yield base.replace("{n}", str(i))
+        elif i == 1:
+            yield base
+        else:
+            yield f"{base}{'&' if '?' in base else '?'}{src.get('page_param', 'page')}={i}"
 
 
 def scrape(src):
-    html = get(src["url"])
-    if html is None:
-        return None
-    soup, out = BeautifulSoup(html, "html.parser"), {}
-    for card, a in cards(soup, src.get("item")):
-        text = card.get_text(" ", strip=True)
-        if not a or not is_gtr(text) or re.search(r"\bsold\b", text, re.I):
-            continue
-        url = urljoin(src["url"], a["href"])
-        title = (a.get_text(" ", strip=True) or text)[:140]
-        out[url] = {"source": src["name"], "title": title, "url": url,
-                    "variant": tag(text, VARIANTS, "GT-R"), "color": tag(text, COLORS, ""),
-                    "price_usd": parse_price(text)}
+    out, got_page = {}, False
+    for url in page_urls(src):
+        html = get(url)
+        if html is None:
+            if not got_page:
+                return None          # first page failed: treat the source as down
+            break
+        got_page = True
+        new = [it for it in parse_page(html, url, src) if it["url"] not in out]
+        if not new:
+            break                    # ran out of pages
+        out.update({it["url"]: it for it in new})
     return list(out.values())
 
 
@@ -160,23 +209,25 @@ def detail_price(html):
                 return p
         except ValueError:
             pass
-    text = soup.get_text(" ", strip=True)
-    m = re.search(r"price[^\d$¥€£]{0,25}", text, re.I)   # prefer text right after the word "price"
+    text = norm(soup.get_text(" ", strip=True))
+    m = re.search(r"(price|価格)[^\d$¥€£]{0,25}", text, re.I)
     return (parse_price(text[m.end() - 1:m.end() + 40]) if m else None) or parse_price(text)
 
 
 def fill_missing_prices(found, known):
-    budget = CFG.get("max_detail_fetches", 40)
+    budget = CFG.get("max_detail_fetches", 150)
     for items in found.values():
         for it in items or []:
-            if it["price_usd"] or budget <= 0:
+            if it["price_usd"]:
                 continue
-            lid = hashlib.sha1(it["url"].encode()).hexdigest()[:12]
-            if known.get(lid, {}).get("price_usd"):
-                it["price_usd"] = int(known[lid]["price_usd"]); continue
+            if known.get(it["url"]):
+                it["price_usd"] = int(known[it["url"]]); continue
+            if budget <= 0:
+                continue
             html = get(it["url"]); budget -= 1
             if html:
                 it["price_usd"] = detail_price(html)
+                it["chassis"] = it["chassis"] or find_chassis(norm(html), unique=True)
                 print(f"  detail page: {it['title'][:50]} -> {it['price_usd']}")
 
 
@@ -186,35 +237,48 @@ def read_csv(path):
 
 def write_csv(path, rows, fields):
     with open(path, "w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fields); w.writeheader(); w.writerows(rows)
+        w = csv.DictWriter(f, fields, extrasaction="ignore"); w.writeheader(); w.writerows(rows)
 
 
-def update(found_by_source):
+def listing_id(it):
+    return hashlib.sha1((("BNR34-" + it["chassis"]) if it["chassis"] else it["url"]).encode()).hexdigest()[:12]
+
+
+def update(found):
     rows = {r["id"]: r for r in read_csv(DATA / "listings.csv")}
-    history = read_csv(DATA / "price_history.csv")
-    new_ids = []
-    for name, items in found_by_source.items():
-        if items is None:
-            continue  # source failed today: don't mark its listings as gone
-        seen = set()
-        for it in items:
-            lid = hashlib.sha1(it["url"].encode()).hexdigest()[:12]
-            seen.add(lid)
+    for r in rows.values():  # upgrade rows saved by older versions
+        r["sources"] = r.get("sources") or (r.get("source", "") if r.get("status") == "active" else "")
+        r["urls"] = r.get("urls") or r.get("url", "")
+        r["chassis"] = r.get("chassis") or ""
+    hist = {(h["date"], h["id"]): h for h in read_csv(DATA / "price_history.csv")}
+    ok = {n for n, items in found.items() if items is not None}
+    seen, new_ids = {}, []
+    for name, items in found.items():
+        for it in items or []:
+            lid = listing_id(it)
+            seen.setdefault(lid, set()).add(name)
             if lid not in rows:
-                rows[lid] = {"id": lid, "first_seen": TODAY, **it}
+                rows[lid] = {"id": lid, "first_seen": TODAY, "sources": "", "urls": "", "price_usd": "",
+                             "source": name, "url": it["url"], "title": it["title"], "chassis": "", "color": "", "variant": ""}
                 new_ids.append(lid)
             r = rows[lid]
-            r.update(last_seen=TODAY, status="active", title=it["title"],
-                     variant=it["variant"], color=it["color"] or r.get("color", ""))
+            r["urls"] = " ".join(sorted(set(r["urls"].split()) | {it["url"]}))
+            r["chassis"] = it["chassis"] or r["chassis"]
+            r["color"] = it["color"] or r.get("color", "")
+            if it["variant"] != "GT-R" or not r.get("variant"):
+                r["variant"] = it["variant"]
             if it["price_usd"]:
                 r["price_usd"] = it["price_usd"]
-                history = [h for h in history if not (h["date"] == TODAY and h["id"] == lid)]
-                history.append({"date": TODAY, "id": lid, "price_usd": it["price_usd"]})
-        for r in rows.values():
-            if r["source"] == name and r["id"] not in seen:
-                r["status"] = "gone"
+                hist[(TODAY, lid)] = {"date": TODAY, "id": lid, "price_usd": it["price_usd"]}
+    for r in rows.values():
+        # keep sources that failed today untouched; refresh the ones that worked
+        cur = {s for s in r["sources"].split(";") if s and s not in ok} | seen.get(r["id"], set())
+        r["sources"] = ";".join(sorted(cur))
+        r["status"] = "active" if cur else "gone"
+        if r["id"] in seen:
+            r["last_seen"] = TODAY
     write_csv(DATA / "listings.csv", list(rows.values()), FIELDS)
-    write_csv(DATA / "price_history.csv", history, ["date", "id", "price_usd"])
+    write_csv(DATA / "price_history.csv", list(hist.values()), ["date", "id", "price_usd"])
     return rows, new_ids
 
 
@@ -232,23 +296,33 @@ def daily_stats(rows):
     return stats
 
 
+def coverage(found):
+    today = []
+    for name, items in found.items():
+        today.append({"date": TODAY, "source": name,
+                      "found": len(items or []), "priced": sum(1 for i in items or [] if i["price_usd"]),
+                      "status": "FAILED" if items is None else "EMPTY" if not items else "ok"})
+    old = [c for c in read_csv(DATA / "coverage.csv") if c["date"] != TODAY]
+    write_csv(DATA / "coverage.csv", old + today, ["date", "source", "found", "priced", "status"])
+    return today
+
+
 def verdict(r):
     ref, p = CFG["reference_usd"].get(r["variant"]), r.get("price_usd")
-    if not ref or not p:
-        return "no price" if not p else ""
+    if not p:
+        return "no price"
+    if not ref:
+        return ""
     p = int(p)
     return "below range" if p < ref[0] * 0.85 else "low end" if p < ref[0] else \
            "above range" if p > ref[1] * 1.15 else "high end" if p > ref[1] else "in range"
 
 
-def build_dashboard(rows, new_ids, stats):
-    listings = []
-    for r in rows.values():
-        if r["status"] == "active":
-            listings.append({**r, "is_new": r["id"] in new_ids or r["first_seen"] == TODAY,
-                             "verdict": verdict(r)})
+def build_dashboard(rows, new_ids, stats, cov):
+    listings = [{**r, "is_new": r["id"] in new_ids or r["first_seen"] == TODAY, "verdict": verdict(r)}
+                for r in rows.values() if r["status"] == "active"]
     html = (ROOT / "dashboard_template.html").read_text(encoding="utf-8")
-    payload = json.dumps({"today": TODAY, "listings": listings, "stats": stats})
+    payload = json.dumps({"today": TODAY, "listings": listings, "stats": stats, "coverage": cov})
     (DOCS / "index.html").write_text(html.replace("__DATA__", payload.replace("</", "<\\/")), encoding="utf-8")
 
 
@@ -261,11 +335,15 @@ def main():
         print(f"Scraping {src['name']}")
         found[src["name"]] = scrape(src)
         print(f"  -> {'FAILED' if found[src['name']] is None else len(found[src['name']])} listings")
-    fill_missing_prices(found, {r["id"]: r for r in read_csv(DATA / "listings.csv")})
+    known = {}
+    for r in read_csv(DATA / "listings.csv"):
+        for u in (r.get("urls") or r.get("url", "")).split():
+            known[u] = r.get("price_usd")
+    fill_missing_prices(found, known)
     rows, new_ids = update(found)
     stats = daily_stats(rows)
-    build_dashboard(rows, new_ids, stats)
-    print(f"Done. {len(new_ids)} new today. Dashboard: docs/index.html")
+    build_dashboard(rows, new_ids, stats, coverage(found))
+    print(f"Done. {sum(r['status'] == 'active' for r in rows.values())} active, {len(new_ids)} new today.")
 
 
 if __name__ == "__main__":

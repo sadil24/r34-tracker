@@ -43,6 +43,9 @@ td.n,th.n{text-align:right}
 <p class="sub" id="sub"></p>
 <div class="stats" id="stats"></div>
 
+<h2>Coverage today</h2>
+<div class="scroll"><table id="cov"></table></div>
+
 <h2>New today</h2>
 <div id="new"></div>
 
@@ -75,9 +78,13 @@ $("stats").innerHTML = [
 function row(l) {
   return `<div class="row"><a href="${esc(l.url)}" rel="noopener" target="_blank">${esc(l.title)}</a>
   <div class="price">${usd(l.price_usd)}</div>
-  <div class="meta">${esc(l.source)} · ${esc(l.variant)}${l.color ? " · " + esc(l.color) : ""} · first seen ${esc(l.first_seen)}</div>
+  <div class="meta">${esc((l.sources || l.source || "").split(";").join(" + "))} · ${esc(l.variant)}${l.color ? " · " + esc(l.color) : ""} · first seen ${esc(l.first_seen)}</div>
   <div class="v ${cls(l.verdict)}">${esc(l.verdict)}</div></div>`;
 }
+$("cov").innerHTML = (D.coverage || []).length
+  ? "<tr><th>Source</th><th class='n'>Found</th><th class='n'>With price</th><th>Status</th></tr>" +
+    D.coverage.map(c => `<tr><td>${esc(c.source)}</td><td class="n">${esc(c.found)}</td><td class="n">${esc(c.priced)}</td><td class="${c.status === "ok" ? "in" : "out"}">${esc(c.status)}</td></tr>`).join("")
+  : "<tr><td>No sources have run yet.</td></tr>";
 $("new").innerHTML = fresh.length ? fresh.map(row).join("") : '<p class="empty">No new listings today.</p>';
 
 // average table from the latest day of stats
