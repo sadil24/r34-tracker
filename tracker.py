@@ -40,6 +40,11 @@ FIELDS = ["id", "source", "title", "url", "variant", "color", "price_usd",
 
 
 def parse_price(text):
+    m = re.search(r"([\d,.]+)\s?万円", text)  # e.g. 3,800万円 = 38,000,000 yen
+    if m:
+        usd = round(float(m.group(1).replace(",", "")) * 10000 * CFG["fx_to_usd"]["JPY"])
+        if usd >= CFG["min_price_usd"]:
+            return usd
     for m in PRICE_RE.finditer(text):
         cur = CUR.get((m.group(1) or m.group(4)).upper(), "USD")
         usd = round(int((m.group(2) or m.group(3)).replace(",", "")) * CFG["fx_to_usd"][cur])
@@ -111,7 +116,7 @@ def scrape(src):
     soup, out = BeautifulSoup(html, "html.parser"), {}
     for card, a in cards(soup, src.get("item")):
         text = card.get_text(" ", strip=True)
-        if not a or not is_gtr(text):
+        if not a or not is_gtr(text) or re.search(r"\bsold\b", text, re.I):
             continue
         url = urljoin(src["url"], a["href"])
         title = (a.get_text(" ", strip=True) or text)[:140]
@@ -119,6 +124,60 @@ def scrape(src):
                     "variant": tag(text, VARIANTS, "GT-R"), "color": tag(text, COLORS, ""),
                     "price_usd": parse_price(text)}
     return list(out.values())
+
+
+def to_usd(amount, cur):
+    rate = CFG["fx_to_usd"].get(str(cur).upper())
+    usd = round(float(str(amount).replace(",", "")) * rate) if rate else None
+    return usd if usd and usd >= CFG["min_price_usd"] else None
+
+
+def detail_price(html):
+    """Price from a listing's own page: structured data first, then page text."""
+    soup = BeautifulSoup(html, "html.parser")
+    for sc in soup.find_all("script", type="application/ld+json"):
+        try:
+            data = json.loads(sc.string or "")
+        except Exception:
+            continue
+        for node in (data if isinstance(data, list) else [data]):
+            for n in (node.get("@graph", [node]) if isinstance(node, dict) else []):
+                offers = n.get("offers") if isinstance(n, dict) else None
+                for o in (offers if isinstance(offers, list) else [offers] if offers else []):
+                    if isinstance(o, dict) and (o.get("price") or o.get("lowPrice")):
+                        try:
+                            p = to_usd(o.get("price") or o.get("lowPrice"), o.get("priceCurrency", "USD"))
+                        except (ValueError, TypeError):
+                            p = None
+                        if p:
+                            return p
+    amt = soup.find("meta", property=re.compile(r"(product|og):price:amount"))
+    cur = soup.find("meta", property=re.compile(r"(product|og):price:currency"))
+    if amt and amt.get("content"):
+        try:
+            p = to_usd(amt["content"], cur["content"] if cur else "USD")
+            if p:
+                return p
+        except ValueError:
+            pass
+    text = soup.get_text(" ", strip=True)
+    m = re.search(r"price[^\d$¥€£]{0,25}", text, re.I)   # prefer text right after the word "price"
+    return (parse_price(text[m.end() - 1:m.end() + 40]) if m else None) or parse_price(text)
+
+
+def fill_missing_prices(found, known):
+    budget = CFG.get("max_detail_fetches", 40)
+    for items in found.values():
+        for it in items or []:
+            if it["price_usd"] or budget <= 0:
+                continue
+            lid = hashlib.sha1(it["url"].encode()).hexdigest()[:12]
+            if known.get(lid, {}).get("price_usd"):
+                it["price_usd"] = int(known[lid]["price_usd"]); continue
+            html = get(it["url"]); budget -= 1
+            if html:
+                it["price_usd"] = detail_price(html)
+                print(f"  detail page: {it['title'][:50]} -> {it['price_usd']}")
 
 
 def read_csv(path):
@@ -202,6 +261,7 @@ def main():
         print(f"Scraping {src['name']}")
         found[src["name"]] = scrape(src)
         print(f"  -> {'FAILED' if found[src['name']] is None else len(found[src['name']])} listings")
+    fill_missing_prices(found, {r["id"]: r for r in read_csv(DATA / "listings.csv")})
     rows, new_ids = update(found)
     stats = daily_stats(rows)
     build_dashboard(rows, new_ids, stats)

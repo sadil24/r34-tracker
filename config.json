@@ -2,6 +2,7 @@
   "user_agent": "R34Tracker/1.0 (personal buyer research)",
   "delay_seconds": 3,
   "min_price_usd": 20000,
+  "max_detail_fetches": 40,
   "fx_to_usd": {"USD": 1.0, "JPY": 0.0065, "EUR": 1.08, "GBP": 1.27, "AUD": 0.65},
   "reference_usd": {
     "GT-R": [115000, 170000],
