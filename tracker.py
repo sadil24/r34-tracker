@@ -143,7 +143,7 @@ def allowed(url):
     return permitted
 
 
-ddef get(url):
+def get(url):
 
     print(f"\n[REQUEST_START] {url}")
 
