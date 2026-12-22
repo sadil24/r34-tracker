@@ -71,7 +71,11 @@ def is_gtr(t):
         return False
     return bool(re.search(r"bnr34", t)
                 or (re.search(B + r"r34" + A, t) and re.search(r"gt-?r", t))
-                or (re.search(r"スカイライン", t) and re.search(r"gt-?r", t) and re.search(r"(?<!\d)34(?!\d)", t)))
+                or (re.search(r"スカイライン", t) and re.search(r"gt-?r", t) and re.search(r"(?<!\d)34(?!\d)", t))
+                # only the R34 GT-R was built in 1999-2002, so "Skyline GT-R" + that year is enough
+                or (re.search(r"skyline", t) and re.search(r"gt-?r", t)
+                    and re.search(r"(?<!\d)(1999|2000|2001|2002)(?!\d)", t)
+                    and not re.search(r"bcnr33|bnr32|" + B + r"r3[235]" + A, t)))
 
 
 def tag(text, table, default):
