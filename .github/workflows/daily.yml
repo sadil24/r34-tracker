@@ -24,3 +24,5 @@ jobs:
           git add data docs
           git diff --cached --quiet || git commit -m "Daily scan $(date -u +%F)"
           git push
+      - name: Install Chromium
+        run: python -m playwright install --with-deps chromium
