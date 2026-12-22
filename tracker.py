@@ -143,18 +143,80 @@ def allowed(url):
     return permitted
 
 
-def get(url):
+ddef get(url):
+
+    print(f"\n[REQUEST_START] {url}")
+
     if not allowed(url):
-        print(f"  robots.txt disallows {url}; skipped"); return None
+        print(f"[ROBOTS_DISALLOWED] {url}")
+        return None
+
     time.sleep(CFG["delay_seconds"])
+
     try:
-        r = requests.get(url, headers={"User-Agent": UA, "Accept-Language": "en,ja;q=0.8"}, timeout=30)
-    except Exception as e:
-        print(f"  error {e}"); return None
-    if r.status_code != 200:
-        print(f"  HTTP {r.status_code} for {url}"); return None
-    r.encoding = r.apparent_encoding if r.encoding in (None, "ISO-8859-1") else r.encoding
-    return r.text
+        start = time.monotonic()
+
+        r = requests.get(
+            url,
+            headers={
+                "User-Agent": UA,
+                "Accept-Language": "en,ja;q=0.8"
+            },
+            timeout=30
+        )
+
+        elapsed = round(time.monotonic() - start, 2)
+
+        print(
+            f"[HTTP_RESPONSE] "
+            f"STATUS={r.status_code} "
+            f"TIME={elapsed}s "
+            f"FINAL_URL={r.url} "
+            f"CONTENT_TYPE={r.headers.get('Content-Type', 'unknown')} "
+            f"BYTES={len(r.content)}"
+        )
+
+        if r.status_code != 200:
+            print(
+                f"[HTTP_ERROR] "
+                f"STATUS={r.status_code} "
+                f"URL={url}"
+            )
+            return None
+
+        content_type = r.headers.get(
+            "Content-Type", ""
+        ).lower()
+
+        if "html" not in content_type:
+            print(
+                f"[CONTENT_WARNING] "
+                f"Unexpected content type: {content_type}"
+            )
+
+        r.encoding = (
+            r.apparent_encoding
+            if r.encoding in (None, "ISO-8859-1")
+            else r.encoding
+        )
+
+        print(f"[REQUEST_SUCCESS] {url}")
+
+        return r.text
+
+    except requests.exceptions.Timeout as e:
+        print(f"[TIMEOUT] {url}: {e}")
+
+    except requests.exceptions.ConnectionError as e:
+        print(f"[CONNECTION_ERROR] {url}: {e}")
+
+    except requests.exceptions.RequestException as e:
+        print(
+            f"[REQUEST_ERROR] "
+            f"{type(e).__name__}: {e}"
+        )
+
+    return None
 
 
 def canon(u):
