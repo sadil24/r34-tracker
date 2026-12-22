@@ -94,16 +94,53 @@ def find_chassis(text, unique=False):
 
 _robots = {}
 def allowed(url):
-    p = urlparse(url); base = f"{p.scheme}://{p.netloc}"
+    p = urlparse(url)
+    base = f"{p.scheme}://{p.netloc}"
+
     if base not in _robots:
         rp = robotparser.RobotFileParser()
+
         try:
-            r = requests.get(base + "/robots.txt", headers={"User-Agent": UA}, timeout=15)
-            rp.parse(r.text.splitlines() if r.status_code == 200 else [])
-        except Exception:
+            robots_url = base + "/robots.txt"
+
+            r = requests.get(
+                robots_url,
+                headers={"User-Agent": UA},
+                timeout=15
+            )
+
+            print(
+                f"[ROBOTS] {base} "
+                f"HTTP={r.status_code} "
+                f"FINAL_URL={r.url}"
+            )
+
+            if r.status_code == 200:
+                rp.parse(r.text.splitlines())
+            else:
+                print(
+                    f"[ROBOTS_WARNING] {base} "
+                    f"Could not retrieve robots.txt successfully"
+                )
+                rp.parse([])
+
+        except requests.exceptions.RequestException as e:
+            print(
+                f"[ROBOTS_ERROR] {base} "
+                f"{type(e).__name__}: {e}"
+            )
             rp.parse([])
+
         _robots[base] = rp
-    return _robots[base].can_fetch(UA, url)
+
+    permitted = _robots[base].can_fetch(UA, url)
+
+    print(
+        f"[ROBOTS_CHECK] {url} "
+        f"ALLOWED={permitted}"
+    )
+
+    return permitted
 
 
 def get(url):
