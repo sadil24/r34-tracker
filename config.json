@@ -16,7 +16,7 @@
   },
   "sources": [
     {"name": "Garage Defend", "url": "https://garage-defend.com/cars/inventory/nissan", "pages": 2, "enabled": true},
-    {"name": "Classic.com R34", "url": "https://www.classic.com/m/nissan/skyline/r34/gt-r/", "enabled": true},
+    {"name": "Classic.com R34", "url": "https://www.classic.com/search?filters[model]=2889&filters[make]=9&filters[model_generation]=1653&filters[model_variant]=2297&q=nissan+gtr+r34", "enabled": true},
     {"name": "Top Rank Importers", "url": "https://www.importavehicle.com/inventory", "enabled": true},
     {"name": "Craft Motorsports", "url": "https://www.craftsportsjdm.com/inventory/r34", "enabled": true},
     {"name": "JDM Expo", "url": "https://jdm-expo.com/5-nissan", "enabled": true}
